@@ -1,0 +1,24 @@
+# Example of an externally supplied integration file (INTEGRATION_CONFIG_FILE). Copy to config/integrations.yml
+# (git-ignored) or mount it in the container at /app/config/integrations.yml. Values here are merged with, and
+# override, the integrations shipped in the image. No rebuild is needed.
+integration:
+  channels:
+    partner-status-webhook:
+      type: webhook                                   # POST /api/v1/webhooks/partner-status-webhook
+      route: partner-status
+      webhook:
+        signature-header: X-Signature-256
+        prefix: "sha256="
+        secret: ${PARTNER_WEBHOOK_SECRET}             # from the secret manager, never committed
+  routes:
+    partner-status:
+      message-type: PartnerStatusChanged
+      targets:
+        # Acknowledge fast, process asynchronously: hand the event to Kafka.
+        - connector: case-reply-kafka
+          destination: bprr.partner.status.v1
+      reply:
+        success:
+          fields:
+            accepted: "true"
+            messageId: message.messageId

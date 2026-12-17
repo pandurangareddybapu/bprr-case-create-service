@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:bprr:integration:case-create-request:v1",
+  "title": "CaseCreateRequest v1",
+  "description": "Technical contract of the case creation request accepted by the inbound integration service. Owned by the case integration contract owners; replace/extend with the agreed contract.",
+  "type": "object",
+  "required": ["requestId", "caseType", "title"],
+  "properties": {
+    "requestId": {
+      "description": "Requestor generated unique id of the request; used for idempotency.",
+      "type": "string", "minLength": 1, "maxLength": 128
+    },
+    "caseType": { "type": "string", "minLength": 1, "maxLength": 100 },
+    "title": { "type": "string", "minLength": 1, "maxLength": 500 },
+    "description": { "type": "string", "maxLength": 10000 },
+    "priority": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH", "CRITICAL"] },
+    "requester": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "system": { "type": "string", "maxLength": 128 }
+      },
+      "additionalProperties": true
+    },
+    "attributes": {
+      "description": "Additional key/value data passed through unchanged.",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false
+}

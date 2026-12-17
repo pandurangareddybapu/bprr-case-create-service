@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["id", "amount"],
+  "properties": {
+    "id": { "type": "string" },
+    "amount": { "type": "number", "minimum": 0 }
+  }
+}
