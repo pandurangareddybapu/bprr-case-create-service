@@ -1,0 +1,118 @@
+# =====================================================================================================================
+# Case inbound integrations.
+#
+# Flow (request/reply over Kafka, as used by requesting applications):
+#   requestor --(bprr.case.create.request.v1)--> [channel case-create-kafka] -> route case-create
+#     -> validate (JSON Schema, idempotency)  -> map to the case management API contract
+#     -> POST {case-management-api}/cases     -> map the response to the reply contract
+#     -> publish reply to the requestor's reply topic (kafka_replyTopic header, x-reply-to, or default topic)
+#   failures: error reply to the requestor + original message to the dead-letter topic.
+#
+# Everything below is configuration: to onboard another integration add channels/routes/connectors (and a schema),
+# no code change and no rebuild are required when the file is supplied via INTEGRATION_CONFIG_FILE.
+#
+# Expressions use SpEL. Variables: payload, body, response, headers['lower-case-name'], message.*, error.*.
+# String constants must be quoted inside the expression: "'CREATED'".
+# =====================================================================================================================
+integration:
+  channels:
+    case-create-kafka:
+      type: kafka
+      description: Case creation requests from requesting applications (Kafka request/reply)
+      route: case-create
+      max-payload-size: 512KB
+      kafka:
+        topics: [ "${CASE_CREATE_REQUEST_TOPIC:bprr.case.create.request.v1}" ]
+        concurrency: ${CASE_CREATE_CONCURRENCY:3}
+        dead-letter-topic: "${CASE_CREATE_REQUEST_TOPIC:bprr.case.create.request.v1}.DLT"
+    case-create-rest:
+      type: rest
+      description: Synchronous case creation for applications that cannot use Kafka (POST /api/v1/inbound/case-create-rest)
+      route: case-create
+      max-payload-size: 512KB
+
+  routes:
+    case-create:
+      description: Validate a case creation request, create the case in the case management system, reply with case details
+      message-type: CaseCreateRequest
+      validation:
+        schema: classpath:schemas/case-create-request.v1.json
+      idempotency:
+        enabled: true
+        key-expression: "headers['idempotency-key'] ?: payload.requestId"
+        ttl: 7d
+      transform:
+        # Request contract (v1) -> case management API contract. Pure field mapping, no business rules.
+        base: payload
+        fields:
+          externalReference: payload.requestId
+          source: "message.source ?: 'unknown'"
+          receivedAt: message.receivedAt
+        remove: [ requestId ]
+      targets:
+        - name: create-case
+          connector: case-management-api
+          destination: /cases
+      reply:
+        connector: case-reply-kafka
+        destination: "${CASE_CREATE_REPLY_TOPIC:bprr.case.create.response.v1}"
+        destination-expression: "headers['kafka_replytopic'] ?: headers['x-reply-to']"
+        message-type: CaseCreateResponse
+        headers:
+          # Echo the ReplyingKafkaTemplate correlation id (binary-safe) so Spring requestors can match the reply.
+          kafka_correlationId: "headers['kafka_correlationid']"
+        success:
+          fields:
+            status: "'CREATED'"
+            requestId: payload.requestId
+            correlationId: message.correlationId
+            case: response
+        error:
+          fields:
+            status: "'FAILED'"
+            requestId: "payload?.requestId"
+            correlationId: message.correlationId
+            error.category: error.category
+            error.code: error.code
+            error.message: error.message
+            error.details: error.details
+      dead-letter:
+        connector: case-reply-kafka
+        destination: "${CASE_CREATE_REQUEST_TOPIC:bprr.case.create.request.v1}.DLQ"
+
+  connectors:
+    case-management-api:
+      type: http
+      description: Case management system (system of record for cases)
+      http:
+        base-url: ${CASE_API_BASE_URL:http://localhost:8081}
+        method: POST
+        connect-timeout: 3s
+        read-timeout: ${CASE_API_READ_TIMEOUT:10s}
+        auth:
+          type: ${CASE_API_AUTH_TYPE:none}          # none | bearer | api-key | basic | oauth2
+          token: ${CASE_API_TOKEN:}
+          registration-id: case-api                # spring.security.oauth2.client.registration.case-api.* when type=oauth2
+      retry:
+        max-attempts: 3
+        initial-delay: 500ms
+        multiplier: 2
+        max-delay: 5s
+        jitter: 200ms
+      circuit-breaker:
+        failure-rate-threshold: 50
+        sliding-window-size: 20
+        minimum-number-of-calls: 10
+        wait-duration-in-open-state: 30s
+      bulkhead:
+        max-concurrent-calls: 50
+        max-wait: 2s
+    case-reply-kafka:
+      type: kafka
+      description: Replies and dead letters for case integrations
+      kafka:
+        default-topic: "${CASE_CREATE_REPLY_TOPIC:bprr.case.create.response.v1}"
+        send-timeout: 10s
+      retry:
+        max-attempts: 3
+        initial-delay: 200ms

@@ -1,0 +1,115 @@
+# ---------------------------------------------------------------------------------------------------------------------
+# Generic runtime configuration of the inbound integration service.
+# Integration behaviour (channels / routes / connectors) is NOT defined here but in the imported integration files:
+#   - classpath:integrations/case-integrations.yml   (integrations shipped with this deployment)
+#   - ${INTEGRATION_CONFIG_FILE}                       (optional external file, e.g. a Kubernetes ConfigMap)
+# ---------------------------------------------------------------------------------------------------------------------
+spring:
+  application:
+    name: inbound-integration-service
+  config:
+    import:
+      - "optional:classpath:integrations/case-integrations.yml"
+      - "optional:file:${INTEGRATION_CONFIG_FILE:./config/integrations.yml}"
+  threads:
+    virtual:
+      enabled: true
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: ${spring.application.name}
+      auto-offset-reset: earliest
+    producer:
+      acks: all
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/integration}
+    username: ${DB_USERNAME:integration}
+    password: ${DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:20}
+  flyway:
+    locations: classpath:db/migration/integration
+    table: integration_schema_history
+
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
+  max-http-request-header-size: 16KB
+  tomcat:
+    max-swallow-size: 2MB
+
+integration:
+  service-id: ${spring.application.name}
+  security:
+    mode: ${INTEGRATION_SECURITY_MODE:oauth2}
+    admin-authority: SCOPE_integration.admin
+  persistence:
+    type: ${INTEGRATION_PERSISTENCE:jdbc}
+    execution-retention: ${INTEGRATION_EXECUTION_RETENTION:30d}
+    payload-encryption-key: ${INTEGRATION_PAYLOAD_KEY:}
+    payload-key-id: ${INTEGRATION_PAYLOAD_KEY_ID:k1}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: when-authorized
+      roles: SCOPE_integration.admin
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:0.1}
+  # Metrics are scraped via /actuator/prometheus; OTLP push is opt-in.
+  otlp:
+    metrics:
+      export:
+        enabled: ${OTLP_METRICS_ENABLED:false}
+        url: ${OTLP_METRICS_URL:http://localhost:4318/v1/metrics}
+  observations:
+    key-values:
+      service: ${spring.application.name}
+  metrics:
+    distribution:
+      percentiles-histogram:
+        integration.message: true
+        integration.connector.calls: true
+
+logging:
+  structured:
+    format:
+      console: ${LOG_FORMAT:ecs}
+  level:
+    integration.audit: INFO
+
+---
+# Local development: plain logs, in-memory operational store, API-key security with a development key.
+spring:
+  config:
+    activate:
+      on-profile: local
+  flyway:
+    enabled: false
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+integration:
+  security:
+    mode: api-key
+    api-keys:
+      local-dev-client:
+        key: ${LOCAL_API_KEY:local-dev-key-change-me}
+        authorities: [ SCOPE_integration.admin ]
+  persistence:
+    type: memory
+logging:
+  structured:
+    format:
+      console: ""
+  pattern:
+    level: "%5p [%X{correlationId:-},%X{messageId:-},%X{route:-}]"
