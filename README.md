@@ -1,4 +1,4 @@
-# bprr-case-inbound-service — Inbound Integration Service
+# bprr-java-case-integration-service — Inbound Integration Service
 
 A standalone, **configuration-driven** inbound integration service (Java 25, Spring Boot 4.2, Spring Framework 7).
 Other applications call it (REST, webhooks) or publish to it (Kafka). It validates, de-duplicates, transforms and
